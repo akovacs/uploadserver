@@ -16,6 +16,17 @@ Changelog notes for each version may be split into:
 
 ## [1.0.3] - 2026-12-TBD
 
+### Licensing
+
+ - Relicense under GNU Affero General Public License Version 3.
+   The GNU Affero General Public License is based on the GNU GPL, which provides
+   strong copyleft: anyone who redistributes the software, with or without
+   changes, must pass along the freedom to further copy and change it. Copyleft
+   guarantees that every user has freedom. The GNU Affero GPL has an additional
+   term to allow users who interact with the licensed software over a network to
+   receive the source for that program.
+
+
 ### Features
 
  - Introduce CHANGELOG.md inspired by clap-rs/clap CHANGELOG.md (https://keepachangelog.com/).
