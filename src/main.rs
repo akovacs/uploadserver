@@ -19,7 +19,7 @@ use std::fs;
 use std::io;
 use std::io::prelude::*;
 use std::io::{Read, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process;
 use std::sync::mpsc::channel;
 use std::thread;
@@ -95,14 +95,28 @@ impl FromDataSimple for RocketFormData {
     }
 }
 
+// A filename is one normal path component below UPLOADS_DIR: a name that
+// carries a prefix, a root or a parent component is refused, never joined.
+fn upload_path(filename: &str) -> Result<PathBuf, String> {
+    let mut components = Path::new(filename).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) => Ok(Path::new(UPLOADS_DIR).join(name)),
+        _ => Err(format!("Filename must be one path component, not {:?}", filename)),
+    }
+}
+
 #[post("/<filename>", data = "<data>")]
-fn upload_binary(_auth: Authenticated, filename: String, data: Data) -> io::Result<String> {
-    data.stream_to_file(format!("{}/{}", UPLOADS_DIR, filename))
-        .map(|numbytes| format!("Uploaded {} bytes as {}", numbytes.to_string(), filename))
+fn upload_binary(_auth: Authenticated, filename: String, data: Data) -> Result<String, status::Custom<String>> {
+    match upload_path(&filename) {
+        Ok(upload_location) => data.stream_to_file(upload_location)
+            .map(|numbytes| format!("Uploaded {} bytes as {}", numbytes.to_string(), filename))
+            .map_err(|error| status::Custom(Status::InternalServerError, error.to_string())),
+        Err(message) => Err(status::Custom(Status::BadRequest, message)),
+    }
 }
 
 #[post("/", format = "multipart/form-data", data = "<upload>")]
-fn upload_form(_auth: Authenticated, upload: RocketFormData) -> io::Result<String> {
+fn upload_form(_auth: Authenticated, upload: RocketFormData) -> Result<String, status::Custom<String>> {
     for (name, value) in upload.value.fields {
         println!("Posted field name={} value={}", name, value);
     }
@@ -117,18 +131,21 @@ fn upload_form(_auth: Authenticated, upload: RocketFormData) -> io::Result<Strin
                  name,
                  filename,
                  file.path);
-        let upload_location = Path::new(UPLOADS_DIR).join(&filename);
+        let upload_location = match upload_path(&filename) {
+            Ok(path) => path,
+            Err(message) => return Err(status::Custom(Status::BadRequest, message)),
+        };
         match fs::copy(&file.path, &upload_location) {
             Ok(_) => return Ok(format!("Uploaded {}", filename)),
             Err(error) => {
-                return Err(io::Error::new(io::ErrorKind::Other,
+                return Err(status::Custom(Status::InternalServerError,
                                           format!("Cannot write to {} directory due to {:?}",
                                                   UPLOADS_DIR,
                                                   error)))
             }
         };
     }
-    return Err(io::Error::new(io::ErrorKind::InvalidInput, "No files uploaded"));
+    return Err(status::Custom(Status::BadRequest, String::from("No files uploaded")));
 }
 
 
@@ -508,6 +525,35 @@ fn main() {
                 // .register("/", catchers![unauthorized_catcher,])
                 .register(catchers![unauthorized_catcher,])
                 .launch();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upload_path;
+
+    #[test]
+    fn a_plain_name_lands_in_uploads() {
+        assert_eq!(upload_path("report.pdf").unwrap(),
+                   std::path::Path::new("uploads/").join("report.pdf"));
+        assert!(upload_path("arm5.txt::$DATA").is_ok());
+    }
+
+    #[test]
+    fn names_with_a_root_a_parent_or_a_prefix_are_refused() {
+        for name in ["", ".", "..", "../report.pdf", "a/report.pdf", "a/b"] {
+            assert!(upload_path(name).is_err(), "accepted {:?}", name);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_path_forms_are_refused() {
+        for name in ["..\\..\\report.pdf", "C:report.pdf", "C:..\\report.pdf",
+                     "C:\\report.pdf", "\\\\server\\share\\report.pdf",
+                     "\\\\?\\C:\\report.pdf"] {
+            assert!(upload_path(name).is_err(), "accepted {:?}", name);
         }
     }
 }
