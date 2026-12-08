@@ -14,6 +14,39 @@ Changelog notes for each version may be split into:
  - Releases: ready-to-run compiled binaries which may be distributed via Github Releases
     or other distribution systems.
 
+## [1.0.3] - 2026-12-TBD
+
+### Features
+
+ - Introduce CHANGELOG.md inspired by clap-rs/clap CHANGELOG.md (https://keepachangelog.com/).
+
+### Compatibility: Compiled using
+ - cargo 1.85.0-nightly (769f622e1 2024-12-14)
+ - rustc 1.85.0-nightly (0aeaa5eb2 2024-12-14)
+
+### Compatibility: Libraries included
+ - rocket = "0.4.11": latest compiler is channel = "nightly-2024-12-15"
+   https://github.com/rwf2/Rocket/issues/2965
+ - Upgrading beyond nightly-2024-12-15 (channel = "1.85.0") will result in the
+   following error when compiling Rocket 0.4.11:
+
+   error[E0520]: `to_string` specializes an item from a parent `impl`, but that
+   item is not marked `default`
+
+ - clap = "3.1.18" (textwrap@0.15.2) has been pinned exactly
+   clap = "3.0.13" (textwrap@0.14.2) is also okay
+ - Cannot upgrade to clap v3.2.25 since it requires textwrap@0.16.4 which
+   requires rustc 1.88 (channel = "nightly-2025-05-09").
+
+## [1.0.2] - 2026-10-20
+
+### Fixes
+
+ - Upgrade timedependency to more secure version
+
+### Compatibility: Compiled using
+ - cargo 1.85.0-nightly (769f622e1 2024-12-14)
+ - rustc 1.85.0-nightly (0aeaa5eb2 2024-12-14)
 
 ## [1.0.1] - 2026-10-17
 
