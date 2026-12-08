@@ -1,3 +1,14 @@
 [toolchain]
+# https://github.com/rwf2/Rocket/issues/2965
+# Upgrading beyond nightly-2024-12-15 (channel = "1.85.0") will result in the
+# following error when compiling Rocket 0.4.11:
+# error[E0520]: `to_string` specializes an item from a parent `impl`, but that
+# item is not marked `default`
 channel = "nightly-2024-12-15"
 
+# Note that textwrap@0.16.4 required by clap v3.2.25 requires rustc 1.88
+# (channel = "nightly-2025-05-09") but that conflicts with Rocket 0.4.11 which
+# cannot be upgraded beyond 1.85 (channel = "nightly-2024-12-15)
+# For now, pin clap exactly to 3.0.13 to avoid upgrading textwrap@0.14.2 which
+# is compatible with nightly-2024-12-15
+# channel = "nightly-2025-05-09"
