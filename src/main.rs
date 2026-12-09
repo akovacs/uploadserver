@@ -95,19 +95,55 @@ impl FromDataSimple for RocketFormData {
     }
 }
 
-// A filename is one normal path component below UPLOADS_DIR: a name that
-// carries a prefix, a root or a parent component is refused, never joined.
-fn upload_path(filename: &str) -> Result<PathBuf, String> {
-    let mut components = Path::new(filename).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(name)), None) => Ok(Path::new(UPLOADS_DIR).join(name)),
-        _ => Err(format!("Filename must be one path component, not {:?}", filename)),
+// A filename is one normal path component below UPLOADS_DIR. This disallows filenames that
+// carry a prefix (Windows drive like C: or \\server\share), a root ("/") or a parent component ("..");
+// those are never joined to the uploads dir.
+// Prefixes are described in: https://doc.rust-lang.org/std/path/enum.Prefix.html
+fn get_uploads_dir_path_for_str_filename(filename: &str) -> Result<PathBuf, String> {
+    get_uploads_dir_path_for_pathbuf_filepath(&PathBuf::from(filename))
+}
+
+fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf) -> Result<PathBuf, String> {
+    let mut components = filename.components();
+    let uploads_path_with_filename: PathBuf = match (components.next(), components.next()) {
+        (Some(Component::Normal(non_dir_traversal_file_name)), None) =>
+            // join on user-input value is potentially dangerous, therefore we only accept normal
+            // components and then verify that canonicalized path of parent is same as uploads dir
+            Path::new(UPLOADS_DIR).join(non_dir_traversal_file_name),
+        _ => return Err(format!("Filename must be one path component, not {:?}", filename)),
+    };
+
+    // canonicalize must operate on existing directory, in this case we lookup
+    // the joined file path's parent which should be the uploads/ base dir
+    let parent_dir: Result<&Path, std::io::Error> = uploads_path_with_filename.parent().ok_or(std::io::Error::new(ErrorKind::NotFound, "uploads_path_with_filename has no parent"));
+    match parent_dir.and_then(std::fs::canonicalize) {
+        //Ok::<PathBuf, std::io::Error>(canonicalized_uploads_path_with_filename_pathbuf) =>
+        Ok::<PathBuf, std::io::Error>(canonicalized_uploads_path_with_filename_pathbuf) =>
+          // Verify that canonicalized_pathbuf starts with canonicalized UPLOADS_DIR
+          // TODO: precompute canonicalized UPLOADS_DIR and store in some static variable
+          match fs::canonicalize(UPLOADS_DIR) {
+              Ok::<PathBuf, std::io::Error>(canonicalized_uploads_dir_pathbuf) =>
+                  if canonicalized_uploads_path_with_filename_pathbuf.eq(&canonicalized_uploads_dir_pathbuf) {
+                      Ok(uploads_path_with_filename)
+                  } else {
+                      eprintln!("Canonicalized pathbuf {:?} does not start with canonicalized uploads dir {:?}",
+                          canonicalized_uploads_path_with_filename_pathbuf, canonicalized_uploads_dir_pathbuf);
+                      Err(format!("Invalid filename {:?}", filename))
+                  },
+              _ => Err(String::from("Uploads dir is not available"))
+          },
+        Err(error) => {
+            // TODO: log to file
+            // WARNING: do not show canonicalized path to potentially malicious user
+            eprintln!("Could not canonicalize pathbuf due to {:?}, path might not exist: {:?}", error, uploads_path_with_filename);
+            Err(format!("Could not canonicalize path containing filename {:?}", filename))
+        }
     }
 }
 
 #[post("/<filename>", data = "<data>")]
 fn upload_binary(_auth: Authenticated, filename: String, data: Data) -> Result<String, status::Custom<String>> {
-    match upload_path(&filename) {
+    match get_uploads_dir_path_for_str_filename(&filename) {
         Ok(upload_location) => data.stream_to_file(upload_location)
             .map(|numbytes| format!("Uploaded {} bytes as {}", numbytes.to_string(), filename))
             .map_err(|error| status::Custom(Status::InternalServerError, error.to_string())),
@@ -131,7 +167,7 @@ fn upload_form(_auth: Authenticated, upload: RocketFormData) -> Result<String, s
                  name,
                  filename,
                  file.path);
-        let upload_location = match upload_path(&filename) {
+        let upload_location = match get_uploads_dir_path_for_str_filename(&filename) {
             Ok(path) => path,
             Err(message) => return Err(status::Custom(Status::BadRequest, message)),
         };
@@ -328,9 +364,14 @@ fn index(_auth: Authenticated, server_config: State<ServerConfig>) -> Result<con
   "#))
 }
 
-#[get("/uploads/<file..>")]
-fn files(_auth: Authenticated, file: PathBuf) -> Option<NamedFile> {
-    NamedFile::open(Path::new(UPLOADS_DIR).join(file)).ok()
+#[get("/uploads/<filename..>")]
+fn files(_auth: Authenticated, filename: PathBuf) -> Result<NamedFile, status::Custom<String>> {
+    match get_uploads_dir_path_for_pathbuf_filepath(&filename) {
+        Ok(upload_location) =>
+          NamedFile::open(upload_location)
+            .map_err(|error| status::Custom(Status::InternalServerError, error.to_string())),
+        Err(message) => Err(status::Custom(Status::BadRequest, message)),
+    }
 }
 
 fn create_upload_directory() -> io::Result<bool> {
@@ -531,19 +572,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::upload_path;
+    use super::get_uploads_dir_path_for_str_filename;
 
     #[test]
     fn a_plain_name_lands_in_uploads() {
-        assert_eq!(upload_path("report.pdf").unwrap(),
+        assert_eq!(get_uploads_dir_path_for_str_filename("report.pdf").unwrap(),
                    std::path::Path::new("uploads/").join("report.pdf"));
-        assert!(upload_path("arm5.txt::$DATA").is_ok());
+        assert!(get_uploads_dir_path_for_str_filename("arm5.txt::$DATA").is_ok());
     }
 
     #[test]
     fn names_with_a_root_a_parent_or_a_prefix_are_refused() {
         for name in ["", ".", "..", "../report.pdf", "a/report.pdf", "a/b"] {
-            assert!(upload_path(name).is_err(), "accepted {:?}", name);
+            assert!(get_uploads_dir_path_for_str_filename(name).is_err(), "accepted {:?}", name);
         }
     }
 
@@ -553,7 +594,25 @@ mod tests {
         for name in ["..\\..\\report.pdf", "C:report.pdf", "C:..\\report.pdf",
                      "C:\\report.pdf", "\\\\server\\share\\report.pdf",
                      "\\\\?\\C:\\report.pdf"] {
-            assert!(upload_path(name).is_err(), "accepted {:?}", name);
+            assert!(get_uploads_dir_path_for_str_filename(name).is_err(), "accepted {:?}", name);
+        }
+    }
+
+    // According to: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+    // The "\\.\" prefix will access the Win32 device namespace instead of the
+    // Win32 file namespace. This is how access to physical disks and volumes is
+    // accomplished directly, without going through the file system, if the API
+    // supports this type of access.
+    //
+    // This is currently not supported by uploadserver, but if you require this
+    // functionality, please file a bug report and we can consider adding support
+    // for it in the future.
+    // Please see Component::Prefix and std::path::Prefix::DeviceNS
+    #[cfg(windows)]
+    #[test]
+    fn windows_devices_are_refused() {
+        for name in ["\\\\.\\COM1", "\\\\.\\CatInterface\\report.pdf"] {
+            assert!(get_uploads_dir_path_for_str_filename(name).is_err(), "accepted {:?}", name);
         }
     }
 }
