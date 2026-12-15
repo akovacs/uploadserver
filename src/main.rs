@@ -61,6 +61,7 @@ struct AuthorizedUser {
 // Wrap server configuration for password auth in shared State struct
 // https://rocket.rs/v0.4/guide/state/#state
 struct ServerConfig {
+  uploads_dir: PathBuf,
   users: HashMap<String,AuthorizedUser>
 }
 
@@ -99,11 +100,11 @@ impl FromDataSimple for RocketFormData {
 // carry a prefix (Windows drive like C: or \\server\share), a root ("/") or a parent component ("..");
 // those are never joined to the uploads dir.
 // Prefixes are described in: https://doc.rust-lang.org/std/path/enum.Prefix.html
-fn get_uploads_dir_path_for_str_filename(filename: &str) -> Result<PathBuf, String> {
-    get_uploads_dir_path_for_pathbuf_filepath(&PathBuf::from(filename))
+fn get_uploads_dir_path_for_str_filename(filename: &str, server_config: State<ServerConfig>) -> Result<PathBuf, String> {
+    get_uploads_dir_path_for_pathbuf_filepath(&PathBuf::from(filename), server_config)
 }
 
-fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf) -> Result<PathBuf, String> {
+fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf, server_config: State<ServerConfig>) -> Result<PathBuf, String> {
     let mut components = filename.components();
     let uploads_path_with_filename: PathBuf = match (components.next(), components.next()) {
         (Some(Component::Normal(non_dir_traversal_file_name)), None) =>
@@ -120,17 +121,12 @@ fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf) -> Result<PathB
         //Ok::<PathBuf, std::io::Error>(canonicalized_uploads_path_with_filename_pathbuf) =>
         Ok::<PathBuf, std::io::Error>(canonicalized_uploads_path_with_filename_pathbuf) =>
           // Verify that canonicalized_pathbuf starts with canonicalized UPLOADS_DIR
-          // TODO: precompute canonicalized UPLOADS_DIR and store in some static variable
-          match fs::canonicalize(UPLOADS_DIR) {
-              Ok::<PathBuf, std::io::Error>(canonicalized_uploads_dir_pathbuf) =>
-                  if canonicalized_uploads_path_with_filename_pathbuf.eq(&canonicalized_uploads_dir_pathbuf) {
-                      Ok(uploads_path_with_filename)
-                  } else {
-                      eprintln!("Canonicalized pathbuf {:?} does not start with canonicalized uploads dir {:?}",
-                          canonicalized_uploads_path_with_filename_pathbuf, canonicalized_uploads_dir_pathbuf);
-                      Err(format!("Invalid filename {:?}", filename))
-                  },
-              _ => Err(String::from("Uploads dir is not available"))
+          if canonicalized_uploads_path_with_filename_pathbuf.eq(&server_config.uploads_dir) {
+              Ok(uploads_path_with_filename)
+          } else {
+              eprintln!("Canonicalized pathbuf {:?} does not start with canonicalized uploads dir {:?}",
+                  canonicalized_uploads_path_with_filename_pathbuf, &server_config.uploads_dir);
+              Err(format!("Invalid filename {:?}", filename))
           },
         Err(error) => {
             // TODO: log to file
@@ -142,8 +138,8 @@ fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf) -> Result<PathB
 }
 
 #[post("/<filename>", data = "<data>")]
-fn upload_binary(_auth: Authenticated, filename: String, data: Data) -> Result<String, status::Custom<String>> {
-    match get_uploads_dir_path_for_str_filename(&filename) {
+fn upload_binary(_auth: Authenticated, filename: String, data: Data, server_config: State<ServerConfig>) -> Result<String, status::Custom<String>> {
+    match get_uploads_dir_path_for_str_filename(&filename, server_config) {
         Ok(upload_location) => data.stream_to_file(upload_location)
             .map(|numbytes| format!("Uploaded {} bytes as {}", numbytes.to_string(), filename))
             .map_err(|error| status::Custom(Status::InternalServerError, error.to_string())),
@@ -152,7 +148,7 @@ fn upload_binary(_auth: Authenticated, filename: String, data: Data) -> Result<S
 }
 
 #[post("/", format = "multipart/form-data", data = "<upload>")]
-fn upload_form(_auth: Authenticated, upload: RocketFormData) -> Result<String, status::Custom<String>> {
+fn upload_form(_auth: Authenticated, upload: RocketFormData, server_config: State<ServerConfig>) -> Result<String, status::Custom<String>> {
     for (name, value) in upload.value.fields {
         println!("Posted field name={} value={}", name, value);
     }
@@ -167,7 +163,7 @@ fn upload_form(_auth: Authenticated, upload: RocketFormData) -> Result<String, s
                  name,
                  filename,
                  file.path);
-        let upload_location = match get_uploads_dir_path_for_str_filename(&filename) {
+        let upload_location = match get_uploads_dir_path_for_str_filename(&filename, server_config) {
             Ok(path) => path,
             Err(message) => return Err(status::Custom(Status::BadRequest, message)),
         };
@@ -365,18 +361,29 @@ fn index(_auth: Authenticated, server_config: State<ServerConfig>) -> Result<con
 }
 
 #[get("/uploads/<filename..>")]
-fn files(_auth: Authenticated, filename: PathBuf) -> Result<NamedFile, status::Custom<String>> {
-    match get_uploads_dir_path_for_pathbuf_filepath(&filename) {
+fn files(_auth: Authenticated, filename: PathBuf, server_config: State<ServerConfig>) -> Result<NamedFile, status::Custom<String>> {
+    match get_uploads_dir_path_for_pathbuf_filepath(&filename, server_config) {
         Ok(upload_location) =>
           NamedFile::open(upload_location)
             .map_err(|error| status::Custom(Status::InternalServerError, error.to_string())),
-        Err(message) => Err(status::Custom(Status::BadRequest, message)),
+        Err(message) => Err(status::Custom(Status::BadRequest, message))
     }
 }
 
-fn create_upload_directory() -> io::Result<bool> {
-    fs::create_dir_all(UPLOADS_DIR)?;
-    return Ok(true);
+// Create the upload directory and return it as a canonicalized PathBuf
+// Canonicalization returns the absolute form of a path with all intermediate
+// components normalized and symbolic links resolved.
+fn create_upload_directory() -> Result<PathBuf, status::Custom<String>> {
+    fs::create_dir_all(UPLOADS_DIR).map_err(|error|
+            status::Custom(Status::InternalServerError, String::from("Could not create uploads directory")))?;
+    // precompute canonicalized UPLOADS_DIR and store in some static variable
+    // This makes sure that we resolve the uploads/ dir to a valid path that can be compared
+    match fs::canonicalize(UPLOADS_DIR) {
+        Ok::<PathBuf, std::io::Error>(canonicalized_uploads_dir_pathbuf) =>
+            Ok(canonicalized_uploads_dir_pathbuf),
+        _ => Err(status::Custom(Status::InternalServerError,
+                String::from("Uploads dir could not be canonicalized and resolved into absolute form")))
+    }
 }
 
 #[get("/list")]
@@ -494,10 +501,10 @@ fn main() {
 
     match create_upload_directory() {
         Err(error) => {
-            eprintln!("Could not create ./{} directory: {}", UPLOADS_DIR, error);
+            eprintln!("Could not create ./{} directory: {:?}", UPLOADS_DIR, error);
             process::exit(1);
         }
-        Ok(_) => {
+        Ok(uploads_dir_pathbuf) => {
             let server_config: ServerConfig = match matches.values_of("password") {
                Some(passwds) => {
                    let passwords = passwds.map(|passwd| passwd.to_string()).collect();
@@ -505,10 +512,16 @@ fn main() {
                    //     println!("Authorized Passwords: {:?}", &passwords);
                    // }
                    ServerConfig {
+                       uploads_dir: uploads_dir_pathbuf,
                        users: HashMap::from([(String::from("admin"), AuthorizedUser { name: String::from("admin"), password: passwords })])
                    }
+               },
+               None => {
+                   ServerConfig {
+                       uploads_dir: uploads_dir_pathbuf,
+                       users: HashMap::new()
+                   }
                }
-               None => { ServerConfig { users: HashMap::new() } }
             };
             if matches.is_present("generate_sha256") {
                 if let Ok(entries) = fs::read_dir(UPLOADS_DIR) {

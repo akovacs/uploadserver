@@ -31,6 +31,13 @@ Changelog notes for each version may be split into:
 
  - Introduce CHANGELOG.md inspired by clap-rs/clap CHANGELOG.md (https://keepachangelog.com/).
 
+
+### Fixes
+ - Security improvements to avoid possible directory traversal:
+    - Reject uploaded filenames that are not one path component
+    - Canonicalize target upload path and verify that it is the same directory as the uploads/ directory created at server start time.
+
+
 ### Compatibility: Compiled using
  - cargo 1.85.0-nightly (769f622e1 2024-12-14)
  - rustc 1.85.0-nightly (0aeaa5eb2 2024-12-14)
