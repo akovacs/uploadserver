@@ -370,12 +370,26 @@ fn files(_auth: Authenticated, filename: PathBuf, server_config: State<ServerCon
     }
 }
 
+// Generic T = ReturnType of the Result
+fn wrap_with_internal_server_error<T>(result: std::io::Result<T>, error_message: &str) -> Result<T, status::Custom<String>> {
+    result.map_err(|error|
+            status::Custom(Status::InternalServerError, String::from(error_message)))
+}
+
 // Create the upload directory and return it as a canonicalized PathBuf
 // Canonicalization returns the absolute form of a path with all intermediate
 // components normalized and symbolic links resolved.
 fn create_upload_directory() -> Result<PathBuf, status::Custom<String>> {
-    fs::create_dir_all(UPLOADS_DIR).map_err(|error|
-            status::Custom(Status::InternalServerError, String::from("Could not create uploads directory")))?;
+    wrap_with_internal_server_error::<()>(fs::create_dir_all(UPLOADS_DIR), "Could not create uploads directory")?;
+    // Verify that we can write to the directory
+    let uploads_dir_metadata = wrap_with_internal_server_error::<std::fs::Metadata>(fs::metadata(UPLOADS_DIR),
+        "Could not retrieve metadata for uploads directory")?;
+    if !uploads_dir_metadata.is_dir() {
+        return Err(status::Custom(Status::InternalServerError, String::from("uploads/ is not a directory")));
+    }
+    if uploads_dir_metadata.permissions().readonly() {
+        return Err(status::Custom(Status::InternalServerError, String::from("uploads/ is readonly, cannot write new uploads")));
+    }
     // precompute canonicalized UPLOADS_DIR and store in some static variable
     // This makes sure that we resolve the uploads/ dir to a valid path that can be compared
     match fs::canonicalize(UPLOADS_DIR) {
