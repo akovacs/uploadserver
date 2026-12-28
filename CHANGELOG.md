@@ -14,6 +14,10 @@ Changelog notes for each version may be split into:
  - Releases: ready-to-run compiled binaries which may be distributed via Github Releases
     or other distribution systems.
 
+## [1.0.5] - 2026-12-TBD
+ - Security improvements to avoid invalid user-injected content in directory listing:
+    - Use PathBuf.display() which replaces invalid Unicode with replacement characters for safely printing paths that may contain non-Unicode data.
+
 ## [1.0.4] - 2026-12-28
 
 ### Licensing

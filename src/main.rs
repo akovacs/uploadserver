@@ -111,7 +111,7 @@ fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf, server_config: 
             // join on user-input value is potentially dangerous, therefore we only accept normal
             // components and then verify that canonicalized path of parent is same as uploads dir
             Path::new(UPLOADS_DIR).join(non_dir_traversal_file_name),
-        _ => return Err(format!("Filename must be one path component, not {:?}", filename)),
+        _ => return Err(format!("Filename must be one path component, not {:?}", filename.display())),
     };
 
     // canonicalize must operate on existing directory, in this case we lookup
@@ -125,14 +125,14 @@ fn get_uploads_dir_path_for_pathbuf_filepath(filename: &PathBuf, server_config: 
               Ok(uploads_path_with_filename)
           } else {
               eprintln!("Canonicalized pathbuf {:?} does not start with canonicalized uploads dir {:?}",
-                  canonicalized_uploads_path_with_filename_pathbuf, &server_config.uploads_dir);
-              Err(format!("Invalid filename {:?}", filename))
+                  canonicalized_uploads_path_with_filename_pathbuf.display(), &server_config.uploads_dir);
+              Err(format!("Invalid filename {:?}", filename.display()))
           },
         Err(error) => {
             // TODO: log to file
             // WARNING: do not show canonicalized path to potentially malicious user
-            eprintln!("Could not canonicalize pathbuf due to {:?}, path might not exist: {:?}", error, uploads_path_with_filename);
-            Err(format!("Could not canonicalize path containing filename {:?}", filename))
+            eprintln!("Could not canonicalize pathbuf due to {:?}, path might not exist: {:?}", error, uploads_path_with_filename.display());
+            Err(format!("Could not canonicalize path containing filename {:?}", filename.display()))
         }
     }
 }
