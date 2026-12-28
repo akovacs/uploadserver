@@ -14,7 +14,7 @@ Changelog notes for each version may be split into:
  - Releases: ready-to-run compiled binaries which may be distributed via Github Releases
     or other distribution systems.
 
-## [1.0.3] - 2026-12-TBD
+## [1.0.4] - 2026-12-28
 
 ### Licensing
 
@@ -26,17 +26,29 @@ Changelog notes for each version may be split into:
    term to allow users who interact with the licensed software over a network to
    receive the source for that program.
 
+### Features
+ - Notify administrator when uploads/ is not a directory, could not be created, or is read-only (9ae5fb8).
+
+### Fixes
+ - Security improvements to avoid possible directory traversal:
+    - Reject uploaded filenames that are not one path component (9238659). CWE-167: Improper Handling of Additional Special Element
+    - Only accept normal components (eg: disallow ".." and other special components) in path. CWE-22: Improper Limitation of a Pathname to a Restricted Directory, CWE-641: Improper Restriction of Names for Files and Other Resources
+    - Canonicalize target upload path (46babfb) and verify that it is the same directory as the uploads/ directory created at server start time (f16539f). CWE-36: Absolute Path Traversal
+
+### Compatibility: Compiled using
+ - cargo 1.85.0-nightly (769f622e1 2024-12-14)
+ - rustc 1.85.0-nightly (0aeaa5eb2 2024-12-14)
+
+
+## [1.0.3] - 2026-10-20
 
 ### Features
 
  - Introduce CHANGELOG.md inspired by clap-rs/clap CHANGELOG.md (https://keepachangelog.com/).
-
+ - `upload_server -h` shows colored help message thanks to clap upgrades.
 
 ### Fixes
- - Security improvements to avoid possible directory traversal:
-    - Reject uploaded filenames that are not one path component
-    - Canonicalize target upload path and verify that it is the same directory as the uploads/ directory created at server start time.
-
+ - Improvements in argument parsing due to clap upgrades.
 
 ### Compatibility: Compiled using
  - cargo 1.85.0-nightly (769f622e1 2024-12-14)

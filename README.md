@@ -17,10 +17,13 @@ are lazy or in a hurry, you can [download pre-built binaries on the Releases pag
         # Other Linux Distributions
         curl https://sh.rustup.rs -sSf | sh
 
-   On Windows: [Download](https://rust-lang.github.io/rustup/installation/other.html)
+        # Windows
+        https://rust-lang.org/tools/install
+
+   On Windows, alternatively: [Download](https://rust-lang.github.io/rustup/installation/other.html)
    and run the `rustup-init.exe` built for the `x86_64-pc-windows-msvc` target
 
-2. Download the rust nightly compiler (at least v1.45 or higher):
+2. Download the rust nightly compiler (at least v1.45 or higher). On Windows, replace rustup with rustup.exe:
 
         rustup install nightly
         rustup default nightly
